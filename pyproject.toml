@@ -3,4 +3,18 @@ name = "uz-daily-pipeline"
 version = "0.1.0"
 description = "Daily batch pipeline: CBU exchange rates and Open-Meteo weather into a Postgres warehouse."
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "tenacity>=9.2.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Run from the repo root so `import ingestion` works without installing the project.
+pythonpath = ["."]
+testpaths = ["tests"]
