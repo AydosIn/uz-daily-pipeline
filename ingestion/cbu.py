@@ -12,6 +12,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from ingestion.http import get_json, make_client
+from ingestion.partitions import check_cbu_date, today_in_tashkent
 from ingestion.schemas import CbuRate
 
 # Returns every currency for one date.
@@ -62,10 +63,12 @@ def fetch_cbu_rates(day: date, client: httpx.Client) -> CbuFetch:
 
 
 def main(argv: list[str] | None = None) -> None:
+    today = today_in_tashkent()
     parser = argparse.ArgumentParser(description="Fetch CBU exchange rates for one date.")
-    parser.add_argument("--date", type=date.fromisoformat, default=date.today(), help="YYYY-MM-DD")
+    parser.add_argument("--date", type=date.fromisoformat, default=today, help="YYYY-MM-DD, default today")
     parser.add_argument("--show", nargs="*", default=["USD", "EUR", "RUB"], help="currencies to print")
     args = parser.parse_args(argv)
+    check_cbu_date(args.date, today)
 
     with make_client() as client:
         result = fetch_cbu_rates(args.date, client)
@@ -73,7 +76,7 @@ def main(argv: list[str] | None = None) -> None:
     rate_date = result.rates[0].rate_date
     print(f"Asked for {args.date}, CBU returned {len(result.rates)} rates valid on {rate_date}")
     if rate_date != args.date:
-        print("  (earlier date: weekend or holiday, CBU repeats the last working day)")
+        print("  (no new rate that day: weekend or holiday, the last rate is still valid)")
     for r in result.rates:
         if r.currency_code in args.show:
             print(f"  {r.nominal:>3} {r.currency_code} = {r.rate:>12} UZS")

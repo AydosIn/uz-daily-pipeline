@@ -25,6 +25,18 @@ uv run python -m ingestion.open_meteo --city nukus --start 2025-01-01 --end 2025
 uv run pytest                                                       # offline tests, saved API responses
 ```
 
+## Data rules
+
+Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
+
+1. One partition = one source + one date, so any day can be reloaded on its own.
+2. "Today" is today in Tashkent (UTC+5), not the server's clock.
+3. History starts 2024-01-01. No future CBU dates (CBU silently returns its latest rate for them). Weather only for finished days.
+4. CBU is fetched for every calendar day. Weekends and holidays are never hardcoded: some Saturdays have their own rate.
+5. Rates are divided by `Nominal` (IDR, IRR, VND are quoted per 10 units).
+6. Every run reloads the last 7 days of weather, because Open-Meteo revises recent days.
+7. Loads overwrite a partition, so reruns never create duplicates.
+
 ## Layout
 
 | Path | What it is |
@@ -34,6 +46,8 @@ uv run pytest                                                       # offline te
 | `.env.example` | Settings template. Copy to `.env`. |
 | `pyproject.toml` | Python project, managed with uv. |
 | `ingestion/` | Fetch + validate API data. `http.py` (timeouts, retries), `schemas.py` (pydantic), `cbu.py`, `open_meteo.py`. |
+| `ingestion/partitions.py` | Which dates may be loaded: Tashkent time zone, date range, weather reload window. |
+| `docs/decisions.md` | The data rules, with evidence from the real APIs. |
 | `config/cities.csv` | The 5 cities we collect weather for. |
 | `tests/` | pytest. `fixtures/` holds real API responses, so tests run without internet. |
 

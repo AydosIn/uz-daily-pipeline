@@ -1,0 +1,124 @@
+# Data rules and decisions
+
+The rules the pipeline follows, why, and where each one is implemented.
+Evidence comes from real API calls made on 2026-12-02.
+
+| # | Rule | Implemented in |
+| --- | --- | --- |
+| 1 | One partition = one source + one date | `ingestion/partitions.py` |
+| 2 | "Today" means today in Tashkent | `ingestion/partitions.py` |
+| 3 | Load from 2024-01-01; no future CBU dates; weather only for finished days | `ingestion/partitions.py` |
+| 4 | Fetch CBU for every calendar day and trust the date it returns | `ingestion/partitions.py`, staging (Part 5) |
+| 5 | Divide by `Nominal` to get UZS per 1 unit | staging (Part 5) |
+| 6 | Reload the last 7 days of weather on every run | `ingestion/partitions.py` |
+| 7 | Loads overwrite a partition, so reruns are safe | raw load (Part 4) |
+| 8 | Raw data is stored exactly as received | raw load (Part 4) |
+| 9 | Missing weather values stay NULL, never 0 | `ingestion/schemas.py`, staging (Part 5) |
+| 10 | Max 1 CBU request per second; retry only what waiting can fix | `ingestion/http.py`, backfill (Part 6) |
+
+---
+
+## 1. One partition = one source + one date
+
+**Decision.** The unit of work is "CBU for 2025-01-14" or "Nukus weather for 2025-01-14".
+Each one can be loaded, reloaded or backfilled on its own.
+
+**Why.** If a run fails on one day, only that day is retried. A 2-year backfill is just
+~730 small, independent jobs. Dagster (Part 6) shows each partition as green or red.
+
+**Keys.** CBU raw: `requested_date`. Weather raw: `city_id` + `weather_date`.
+
+## 2. "Today" means today in Tashkent
+
+**Problem.** Servers usually run in UTC. Tashkent is UTC+5, so between 00:00 and 05:00
+Tashkent time a UTC clock still shows yesterday.
+
+**Decision.** All "today" logic uses `Asia/Tashkent` (`today_in_tashkent()`), and Open-Meteo
+days are requested with `timezone=Asia/Tashkent`.
+
+## 3. Valid date range
+
+- **History starts 2024-01-01** (`FIRST_DATE`).
+- **No future CBU dates.** CBU does not fail on them: asking for 2035-01-01 returned the
+  rate dated 03.12.2026 with HTTP 200. Without this rule we would store fake future rates.
+- **Weather only for finished days.** Open-Meteo returns values for today, but today is not
+  over. The newest weather partition is yesterday.
+
+## 4. Fetch CBU for every calendar day, trust the returned date
+
+**Evidence.**
+
+| Asked for | CBU returned rate dated | Why |
+| --- | --- | --- |
+| Mon 2024-12-30 to Thu 2025-01-02 | 27.12.2024 | New Year holidays: one rate held for 6 days |
+| Sat 2025-01-04 | 04.01.2025 | A working Saturday: it has its own rate |
+| Sun 2025-01-05 | 04.01.2025 | Weekend |
+| Sun 2025-01-12 | 10.01.2025 | Weekend |
+| Fri 2025-03-21 to Sun 03-23 | 20.03.2025 | Navruz + weekend |
+| Mon 2025-03-31 | 28.03.2025 | Ramadan Hayit |
+
+**Decision.** Never hardcode weekends or holidays. Fetch every calendar day. CBU's answer for
+day D is the rate valid on day D, so it already does the "carry forward" for us.
+Store both dates:
+
+- `requested_date`: the day we asked for (the partition).
+- `rate_date`: the date in the response (when this rate was set).
+- `is_carried_forward = rate_date < requested_date` (derived in Part 5).
+
+**Rejected.** Skipping weekends: breaks on working Saturdays and misses holidays.
+Re-implementing the calendar in SQL: duplicates logic the source already owns.
+
+**Change from the PRD.** The PRD planned to dedupe by `rate_date` and forward-fill in SQL.
+That is not needed: one partition per calendar day already gives one row per day.
+If a partition is missing, the "no missing days" test (Part 7) fails and a backfill fixes it.
+
+## 5. Nominal
+
+**Evidence.** IDR, IRR and VND have `"Nominal": "10"`: the rate is for 10 units
+(`10 IDR = 7.97 UZS`, so `1 IDR = 0.797 UZS`).
+
+**Decision.** Staging computes `rate_per_unit = rate / nominal` as `NUMERIC` (never float).
+Raw keeps both original fields.
+
+## 6. Late-arriving weather
+
+**Evidence.** Open-Meteo's ERA5 data arrives about 5 days late
+([docs](https://open-meteo.com/en/docs/historical-weather-api)). Until then it serves
+preliminary values that can change.
+
+**Decision.** Each daily run reloads the last 7 finished days (`weather_window()`), a 2-day
+margin over the 5-day delay. Because loads overwrite (rule 7), this is safe.
+
+## 7. Idempotent loads
+
+**Decision.** Loading a partition is one transaction: delete that partition's rows, insert
+the new ones, commit. A rerun gives the same rows, never duplicates. A crash mid-way rolls
+back and leaves the old data.
+
+**Rejected.** Plain `INSERT` (duplicates on rerun). "Skip if exists" (can never correct a
+day, which rule 6 needs).
+
+## 8. Raw stays raw
+
+**Decision.** Raw tables hold the API response exactly as received (`jsonb`) plus
+`requested_date`, `fetched_at` and `run_id`. All cleaning happens in dbt.
+
+**Why.** A parsing bug is fixed by changing SQL and rebuilding, not by calling the API
+again for 2 years of dates.
+
+## 9. Missing values are NULL, not 0
+
+**Decision.** If Open-Meteo sends `null`, we store NULL. `0 mm` means "it did not rain";
+NULL means "we don't know". Treating them as the same would corrupt averages.
+
+## 10. Be polite to the APIs
+
+- **CBU:** at most 1 request per second during backfills. Rapid calls on 2026-12-02 started
+  failing and worked again when slowed down. Backfill of 2 years ≈ 730 calls ≈ 12 minutes.
+- **Open-Meteo:** one call per city per range, so a full backfill is 5 calls (limit 10,000/day).
+- **Retries** (Part 2): timeouts, 5xx and 429 are retried with 1/2/4 s backoff; other 4xx fail at once.
+
+## Open questions for later parts
+
+- **Long CBU gaps.** The longest gap seen is 6 days (New Year). Part 7 should warn if no new
+  rate appears for more than 7 days, which would suggest the API is stuck.
