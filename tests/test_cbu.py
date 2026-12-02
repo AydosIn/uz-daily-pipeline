@@ -26,11 +26,18 @@ def test_some_currencies_are_quoted_per_10_units():
     assert per_ten == ["IDR", "IRR", "VND"]
 
 
-def test_sunday_returns_fridays_rates():
-    """Documents real API behaviour that Part 3 has to handle."""
+def test_a_day_without_a_new_rate_returns_the_last_rate():
+    """Sunday 2025-01-12: no new rate, so CBU answers with Friday's (still valid) rate."""
     rates = parse_cbu_payload(load_fixture("cbu_all_2025-01-12.json"), date(2025, 1, 12))
 
     assert {r.rate_date for r in rates} == {date(2025, 1, 10)}
+
+
+def test_some_saturdays_have_their_own_rate():
+    """Saturday 2025-01-04 was a working day. This is why we never hardcode weekends."""
+    rates = parse_cbu_payload(load_fixture("cbu_all_2025-01-04.json"), date(2025, 1, 4))
+
+    assert {r.rate_date for r in rates} == {date(2025, 1, 4)}
 
 
 def test_rejects_a_rate_that_is_not_a_number():

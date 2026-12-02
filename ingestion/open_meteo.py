@@ -13,6 +13,7 @@ import httpx
 
 from ingestion.cities import City, load_cities
 from ingestion.http import get_json, make_client
+from ingestion.partitions import check_weather_range, today_in_tashkent, weather_window
 from ingestion.schemas import OpenMeteoResponse, WeatherDay
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
@@ -87,12 +88,15 @@ def fetch_weather(city: City, start: date, end: date, client: httpx.Client) -> W
 
 def main(argv: list[str] | None = None) -> None:
     cities = load_cities()
-    today = date.today()
+    today = today_in_tashkent()
+    # Default: the same window the daily run reloads (last 7 complete days).
+    default_start, default_end = weather_window(today)
     parser = argparse.ArgumentParser(description="Fetch daily weather for one city and a date range.")
     parser.add_argument("--city", choices=sorted(cities), default="nukus")
-    parser.add_argument("--start", type=date.fromisoformat, default=today - timedelta(days=6), help="YYYY-MM-DD")
-    parser.add_argument("--end", type=date.fromisoformat, default=today, help="YYYY-MM-DD")
+    parser.add_argument("--start", type=date.fromisoformat, default=default_start, help="YYYY-MM-DD")
+    parser.add_argument("--end", type=date.fromisoformat, default=default_end, help="YYYY-MM-DD")
     args = parser.parse_args(argv)
+    check_weather_range(args.start, args.end, today)
 
     with make_client() as client:
         result = fetch_weather(cities[args.city], args.start, args.end, client)
