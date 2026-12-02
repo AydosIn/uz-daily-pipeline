@@ -11,7 +11,7 @@ Needs Docker and [uv](https://docs.astral.sh/uv/).
 ```bash
 cp .env.example .env        # then change POSTGRES_PASSWORD
 uv sync                     # creates .venv with Python 3.12
-docker compose up -d        # starts Postgres on localhost:5433
+docker compose up -d        # starts Postgres on localhost:5434
 docker compose exec postgres psql -U pipeline -d warehouse -c '\dn'
 ```
 
