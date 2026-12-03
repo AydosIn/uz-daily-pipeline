@@ -11,8 +11,8 @@ Evidence comes from real API calls made on 2026-12-02.
 | 4 | Fetch CBU for every calendar day and trust the date it returns | `ingestion/partitions.py`, staging (Part 5) |
 | 5 | Divide by `Nominal` to get UZS per 1 unit | staging (Part 5) |
 | 6 | Reload the last 7 days of weather on every run | `ingestion/partitions.py` |
-| 7 | Loads overwrite a partition, so reruns are safe | raw load (Part 4) |
-| 8 | Raw data is stored exactly as received | raw load (Part 4) |
+| 7 | Loads overwrite a partition, so reruns are safe | `ingestion/db.py` |
+| 8 | Raw data is stored exactly as received | `ingestion/db.py`, `sql/init/02_raw_tables.sql` |
 | 9 | Missing weather values stay NULL, never 0 | `ingestion/schemas.py`, staging (Part 5) |
 | 10 | Max 1 CBU request per second; retry only what waiting can fix | `ingestion/http.py`, backfill (Part 6) |
 
@@ -105,6 +105,15 @@ day, which rule 6 needs).
 
 **Why.** A parsing bug is fixed by changing SQL and rebuilding, not by calling the API
 again for 2 years of dates.
+
+**Weather is split per day.** One Open-Meteo response covers a date range, but the partition
+is one city + one day. So each response is cut into one row per day. The cut is lossless:
+each row keeps that day's values exactly as received plus the response metadata
+(coordinates, timezone, units).
+
+**Primary keys back it up.** `raw.cbu_rates` has `PRIMARY KEY (requested_date)` and
+`raw.open_meteo_daily` has `PRIMARY KEY (city_id, weather_date)`. Even if the Python code had
+a bug, Postgres would refuse a duplicate.
 
 ## 9. Missing values are NULL, not 0
 

@@ -17,12 +17,21 @@ docker compose exec postgres psql -U pipeline -d warehouse -c '\dn'
 
 The last command should list the `raw`, `staging` and `marts` schemas.
 
-## Fetch data (no database yet)
+## Load data into the raw layer
 
 ```bash
-uv run python -m ingestion.cbu --date 2025-01-14                    # exchange rates for one date
+uv run python -m ingestion.load setup                                   # create raw tables (safe to rerun)
+uv run python -m ingestion.load cbu --start 2025-01-01 --end 2025-01-07 # CBU rates, 1 request/second
+uv run python -m ingestion.load weather                                 # all cities, last 7 finished days
+uv run python -m ingestion.load status                                  # rows == partitions means no duplicates
+uv run pytest                                                           # tests (DB tests use a separate warehouse_test database)
+```
+
+Only fetch and print, without the database:
+
+```bash
+uv run python -m ingestion.cbu --date 2025-01-14
 uv run python -m ingestion.open_meteo --city nukus --start 2025-01-01 --end 2025-01-07
-uv run pytest                                                       # offline tests, saved API responses
 ```
 
 ## Data rules
@@ -42,10 +51,13 @@ Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
 | Path | What it is |
 | --- | --- |
 | `docker-compose.yml` | Services. For now only Postgres 16. |
-| `sql/init/` | SQL that runs once when the database is first created. |
+| `sql/init/` | Schemas and raw tables. Runs on a new database; `ingestion.load setup` reruns it safely. |
 | `.env.example` | Settings template. Copy to `.env`. |
 | `pyproject.toml` | Python project, managed with uv. |
 | `ingestion/` | Fetch + validate API data. `http.py` (timeouts, retries), `schemas.py` (pydantic), `cbu.py`, `open_meteo.py`. |
+| `ingestion/db.py` | Idempotent writes: delete + insert one partition per transaction. |
+| `ingestion/load.py` | The load command: fetch, then write, one partition at a time. |
+| `ingestion/settings.py` | Database settings from `.env`. |
 | `ingestion/partitions.py` | Which dates may be loaded: Tashkent time zone, date range, weather reload window. |
 | `docs/decisions.md` | The data rules, with evidence from the real APIs. |
 | `config/cities.csv` | The 5 cities we collect weather for. |
