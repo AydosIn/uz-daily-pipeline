@@ -1,0 +1,36 @@
+name: warehouse
+version: "1.0.0"
+profile: warehouse
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  # dbt sends anonymous usage events to dbt Labs by default. Turn that off.
+  send_anonymous_usage_stats: false
+
+models:
+  warehouse:
+    staging:
+      # Views: always up to date with raw, cost nothing to store.
+      +schema: staging
+      +materialized: view
+    marts:
+      # Tables: what the dashboard reads, so they must be fast.
+      +schema: marts
+      +materialized: table
+
+seeds:
+  warehouse:
+    +schema: marts
+    cities:
+      +column_types:
+        city_id: text
+        name: text
+        region: text
+        latitude: numeric(8, 4)
+        longitude: numeric(8, 4)

@@ -1,0 +1,44 @@
+models:
+  - name: stg_cbu__rates
+    description: CBU rates, one row per requested date and currency, typed.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [requested_date, currency_code]
+    columns:
+      - name: requested_date
+        description: The day we asked CBU for (the partition).
+        data_tests: [not_null]
+      - name: rate_date
+        description: The day CBU set this rate. Earlier than requested_date on weekends and holidays.
+        data_tests: [not_null]
+      - name: currency_code
+        description: ISO 4217 letter code, e.g. USD.
+        data_tests: [not_null]
+      - name: nominal
+        description: How many units of the currency `rate_quoted` is for (1 or 10).
+        data_tests: [not_null]
+      - name: rate_quoted
+        description: UZS per `nominal` units, as CBU published it.
+        data_tests: [not_null]
+      - name: rate_per_unit_uzs
+        description: UZS per 1 unit (rate_quoted / nominal).
+        data_tests: [not_null]
+
+  - name: stg_open_meteo__daily
+    description: Daily weather, one row per city and day, typed.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city_id, weather_date]
+    columns:
+      - name: city_id
+        data_tests: [not_null]
+      - name: weather_date
+        data_tests: [not_null]
+      - name: temp_max_c
+        description: Daily maximum air temperature at 2 m, °C. NULL if Open-Meteo had no value.
+      - name: temp_min_c
+        description: Daily minimum air temperature at 2 m, °C.
+      - name: precipitation_mm
+        description: Total precipitation for the day, mm. NULL means unknown, not zero.

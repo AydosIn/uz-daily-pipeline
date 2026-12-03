@@ -8,13 +8,14 @@ Evidence comes from real API calls made on 2026-12-02.
 | 1 | One partition = one source + one date | `ingestion/partitions.py` |
 | 2 | "Today" means today in Tashkent | `ingestion/partitions.py` |
 | 3 | Load from 2024-01-01; no future CBU dates; weather only for finished days | `ingestion/partitions.py` |
-| 4 | Fetch CBU for every calendar day and trust the date it returns | `ingestion/partitions.py`, staging (Part 5) |
-| 5 | Divide by `Nominal` to get UZS per 1 unit | staging (Part 5) |
+| 4 | Fetch CBU for every calendar day and trust the date it returns | `ingestion/partitions.py`, `fct_exchange_rate_daily` |
+| 5 | Divide by `Nominal` to get UZS per 1 unit | `stg_cbu__rates` |
 | 6 | Reload the last 7 days of weather on every run | `ingestion/partitions.py` |
 | 7 | Loads overwrite a partition, so reruns are safe | `ingestion/db.py` |
 | 8 | Raw data is stored exactly as received | `ingestion/db.py`, `sql/init/02_raw_tables.sql` |
-| 9 | Missing weather values stay NULL, never 0 | `ingestion/schemas.py`, staging (Part 5) |
+| 9 | Missing weather values stay NULL, never 0 | `ingestion/schemas.py`, `stg_open_meteo__daily` |
 | 10 | Max 1 CBU request per second; retry only what waiting can fix | `ingestion/http.py`, backfill (Part 6) |
+| 11 | Incremental facts use a load-time watermark | `fct_exchange_rate_daily`, `fct_weather_daily` |
 
 ---
 
@@ -126,6 +127,22 @@ NULL means "we don't know". Treating them as the same would corrupt averages.
   failing and worked again when slowed down. Backfill of 2 years ≈ 730 calls ≈ 12 minutes.
 - **Open-Meteo:** one call per city per range, so a full backfill is 5 calls (limit 10,000/day).
 - **Retries** (Part 2): timeouts, 5xx and 429 are retried with 1/2/4 s backoff; other 4xx fail at once.
+
+## 11. Incremental facts use a load-time watermark
+
+**Decision.** The fact tables are dbt `incremental` models. Each build only processes rows
+whose `fetched_at` is newer than the newest `fetched_at` already in the table, and replaces
+them by their unique key (`delete+insert`).
+
+**Why load time, not date.** A filter like "the last 7 days" would miss a backfill of 2024
+or a reload of an old day. Filtering on when a row was loaded catches every new or reloaded
+row, whatever its date.
+
+**The day after.** `change_pct_vs_prev_day` depends on the previous day. When a day is
+reloaded, the next day is reprocessed too (`prev_fetched_at` in the filter).
+
+**Checked.** After reloading 2025-01-04, the incremental build processed 148 rows
+(04 and 05 January). Its result matched a `--full-refresh` rebuild exactly (same row count and hash).
 
 ## Open questions for later parts
 

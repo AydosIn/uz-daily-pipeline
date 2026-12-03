@@ -1,0 +1,16 @@
+sources:
+  - name: raw
+    description: API responses as received, written by the Python loader (ingestion/load.py).
+    schema: raw
+    tables:
+      - name: cbu_rates
+        description: One row per requested date. `payload` is the full CBU JSON list (74 currencies).
+        columns:
+          - name: requested_date
+            data_tests: [unique, not_null]
+      - name: open_meteo_daily
+        description: One row per city per day. `payload->'daily'` holds that day's values.
+        data_tests:
+          - dbt_utils.unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [city_id, weather_date]

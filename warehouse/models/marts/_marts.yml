@@ -1,0 +1,102 @@
+models:
+  - name: dim_date
+    description: One row per calendar day from 2024-01-01 to today (Tashkent).
+    columns:
+      - name: date_day
+        description: The calendar day. Primary key.
+        data_tests: [unique, not_null]
+
+  - name: dim_currency
+    description: One row per currency CBU publishes, with its latest names.
+    columns:
+      - name: currency_code
+        description: ISO 4217 letter code. Primary key.
+        data_tests: [unique, not_null]
+      - name: quoted_per_units
+        description: How many units CBU quotes the rate for (1, or 10 for IDR, IRR, VND).
+
+  - name: dim_city
+    description: One row per city we collect weather for (from the cities seed).
+    columns:
+      - name: city_id
+        description: Primary key, e.g. nukus.
+        data_tests: [unique, not_null]
+
+  - name: fct_exchange_rate_daily
+    description: Official UZS rate per currency for every calendar day.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [date_day, currency_code]
+    columns:
+      - name: date_day
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: currency_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_currency')
+                field: currency_code
+      - name: rate_set_on
+        description: The day CBU set this rate.
+      - name: rate_per_unit_uzs
+        description: UZS for 1 unit of the currency.
+        data_tests: [not_null]
+      - name: is_carried_forward
+        description: True when no new rate was set that day (weekend, holiday).
+        data_tests: [not_null]
+      - name: change_pct_vs_prev_day
+        description: "% change vs the previous calendar day. NULL on the first day or if that day is missing."
+
+  - name: fct_weather_daily
+    description: Daily weather per city.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [date_day, city_id]
+    columns:
+      - name: date_day
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: city_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city_id
+      - name: temp_avg_c
+        description: (max + min) / 2, °C.
+
+unit_tests:
+  - name: test_rate_fact_flags_carried_days_and_change
+    description: >
+      Real USD rates from January 2025. Saturday 4 Jan was a working day (own rate),
+      Sunday 5 Jan carried Saturday's rate. 7 Jan is missing, so 8 Jan has no change %.
+    model: fct_exchange_rate_daily
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_cbu__rates')
+        rows:
+          - {requested_date: 2025-01-03, currency_code: USD, rate_date: 2025-01-03, rate_per_unit_uzs: 12904.91, fetched_at: "2026-12-03 10:00:00+00"}
+          - {requested_date: 2025-01-04, currency_code: USD, rate_date: 2025-01-04, rate_per_unit_uzs: 12915.18, fetched_at: "2026-12-03 10:00:00+00"}
+          - {requested_date: 2025-01-05, currency_code: USD, rate_date: 2025-01-04, rate_per_unit_uzs: 12915.18, fetched_at: "2026-12-03 10:00:00+00"}
+          - {requested_date: 2025-01-08, currency_code: USD, rate_date: 2025-01-08, rate_per_unit_uzs: 12950.00, fetched_at: "2026-12-03 10:00:00+00"}
+    expect:
+      rows:
+        - {date_day: 2025-01-03, currency_code: USD, is_carried_forward: false, change_pct_vs_prev_day: null}
+        - {date_day: 2025-01-04, currency_code: USD, is_carried_forward: false, change_pct_vs_prev_day: 0.0796}
+        - {date_day: 2025-01-05, currency_code: USD, is_carried_forward: true, change_pct_vs_prev_day: "0.0000"}
+        - {date_day: 2025-01-08, currency_code: USD, is_carried_forward: false, change_pct_vs_prev_day: null}

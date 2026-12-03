@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Daily batch pipeline: CBU exchange rates and Open-Meteo weather into a Postgres warehouse."
 requires-python = ">=3.12"
 dependencies = [
+    "dbt-core>=1.12.8",
+    "dbt-postgres>=1.11.0",
     "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
