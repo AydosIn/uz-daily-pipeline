@@ -1,0 +1,15 @@
+# How dbt connects to Postgres. No secrets here: everything comes from
+# environment variables, i.e. the same .env file Docker Compose uses.
+# Run dbt from this folder with:  uv run --env-file ../.env dbt build
+warehouse:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5434') | int }}"
+      user: "{{ env_var('POSTGRES_USER') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('POSTGRES_DB') }}"
+      schema: staging
+      threads: 4

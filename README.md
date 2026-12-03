@@ -27,6 +27,27 @@ uv run python -m ingestion.load status                                  # rows =
 uv run pytest                                                           # tests (DB tests use a separate warehouse_test database)
 ```
 
+## Transform with dbt
+
+dbt turns the raw JSON into clean tables. Run it from the `warehouse/` folder; `--env-file` passes the database settings from `.env`.
+
+```bash
+cd warehouse
+uv run --env-file ../.env dbt deps     # once: installs dbt_utils
+uv run --env-file ../.env dbt build    # seeds, models and tests, in dependency order
+uv run --env-file ../.env dbt build --full-refresh   # rebuild incremental tables from scratch
+```
+
+| Model | Schema | Grain (one row per) |
+| --- | --- | --- |
+| `stg_cbu__rates` | staging (view) | requested date + currency |
+| `stg_open_meteo__daily` | staging (view) | city + day |
+| `dim_date` | marts | calendar day, 2024-01-01 to today |
+| `dim_currency` | marts | currency |
+| `dim_city` | marts | city (from `seeds/cities.csv`) |
+| `fct_exchange_rate_daily` | marts (incremental) | day + currency |
+| `fct_weather_daily` | marts (incremental) | day + city |
+
 Only fetch and print, without the database:
 
 ```bash
@@ -60,7 +81,7 @@ Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
 | `ingestion/settings.py` | Database settings from `.env`. |
 | `ingestion/partitions.py` | Which dates may be loaded: Tashkent time zone, date range, weather reload window. |
 | `docs/decisions.md` | The data rules, with evidence from the real APIs. |
-| `config/cities.csv` | The 5 cities we collect weather for. |
+| `warehouse/` | dbt project: `models/staging`, `models/marts`, `seeds/cities.csv` (the 5 cities, also read by Python). |
 | `tests/` | pytest. `fixtures/` holds real API responses, so tests run without internet. |
 
 Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).

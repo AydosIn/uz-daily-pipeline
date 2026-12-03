@@ -12,3 +12,10 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# dbt
+warehouse/target/
+warehouse/dbt_packages/
+warehouse/logs/
+logs/
+warehouse/.user.yml

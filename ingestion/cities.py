@@ -1,10 +1,11 @@
-"""The cities we collect weather for. Edit config/cities.csv to add one."""
+"""The cities we collect weather for. Edit warehouse/seeds/cities.csv to add one."""
 
 import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-CITIES_CSV = Path(__file__).resolve().parent.parent / "config" / "cities.csv"
+# The same file dbt loads as a seed, so Python and SQL always agree on the city list.
+CITIES_CSV = Path(__file__).resolve().parent.parent / "warehouse" / "seeds" / "cities.csv"
 
 
 @dataclass(frozen=True)
