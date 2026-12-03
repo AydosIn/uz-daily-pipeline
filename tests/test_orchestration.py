@@ -84,3 +84,21 @@ def test_cbu_asset_loads_its_partition(db, make_client, monkeypatch):
     rows = db.execute("SELECT requested_date, run_id FROM raw.cbu_rates").fetchall()
     # Every row is tagged with the Dagster run that wrote it.
     assert rows == [(date(2025, 1, 14), result.run_id)]
+
+
+def test_quality_job_checks_raw_tables_with_python_and_dbt():
+    # The automatic dbt run does not test sources, so this job must (rule 15).
+    job = defs.resolve_job_def("data_quality_job")
+    checks = {(k.asset_key.to_user_string(), k.name) for k in job.asset_layer.asset_graph.asset_check_keys}
+
+    assert ("raw/cbu_rates", "fresh") in checks
+    assert ("raw/open_meteo_daily", "fresh") in checks
+    assert any(asset == "raw/cbu_rates" and "no_missing_days" in name for asset, name in checks)
+    assert any(asset == "raw/open_meteo_daily" and "no_missing_days" in name for asset, name in checks)
+
+
+def test_alert_sensors_are_on():
+    sensors = {s.name: s for s in defs.sensors}
+
+    for name in ("telegram_on_run_failure", "telegram_on_failed_checks"):
+        assert sensors[name].default_status == dg.DefaultSensorStatus.RUNNING

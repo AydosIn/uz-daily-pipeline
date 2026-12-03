@@ -23,7 +23,12 @@ models:
         data_tests: [not_null]
       - name: rate_per_unit_uzs
         description: UZS per 1 unit (rate_quoted / nominal).
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: false
 
   - name: stg_open_meteo__daily
     description: Daily weather, one row per city and day, typed.

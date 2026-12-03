@@ -7,10 +7,22 @@ sources:
         description: One row per requested date. `payload` is the full CBU JSON list (74 currencies).
         columns:
           - name: requested_date
-            data_tests: [unique, not_null]
+            data_tests:
+              - unique
+              - not_null
+              - no_missing_days:
+                  arguments:
+                    start_date: "2024-01-01"
       - name: open_meteo_daily
         description: One row per city per day. `payload->'daily'` holds that day's values.
         data_tests:
           - dbt_utils.unique_combination_of_columns:
               arguments:
                 combination_of_columns: [city_id, weather_date]
+        columns:
+          - name: weather_date
+            data_tests:
+              - no_missing_days:
+                  arguments:
+                    start_date: "2024-01-01"
+                    group_by: city_id

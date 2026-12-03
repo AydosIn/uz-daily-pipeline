@@ -29,6 +29,7 @@ Every day at 10:00 Tashkent time:
 1. `cbu_daily_job` loads today's CBU rates.
 2. `weather_daily_job` reloads the last 7 finished days of weather, in one run.
 3. The `dbt_after_raw_loads` sensor sees new raw data and runs `dbt build` (models + tests).
+4. At 11:00, `data_quality_job` checks the raw tables: freshness and no missing days.
 
 **Backfill:** in the UI open an asset (`raw/cbu_rates` or `raw/open_meteo_daily`), click
 *Materialize* and pick a date range or *All partitions*. CBU is split into runs of 31 days;
@@ -38,7 +39,34 @@ weather loads any range in one run (5 API calls).
 | --- | --- | --- |
 | `raw/cbu_rates` | daily, 2024-01-01 to today | 10:00 daily; backfills in 31-day runs; pool `cbu_api` (1 at a time) |
 | `raw/open_meteo_daily` | daily, 2024-01-01 to yesterday | 10:00 daily for the last 7 days; any range in one run |
-| dbt models (8) + 28 tests | none (incremental) | automatically after raw data changes |
+| dbt models (8) + their tests | none (incremental) | automatically after raw data changes |
+
+## Data quality and alerts
+
+| Check | Where | Fails when | Severity |
+| --- | --- | --- | --- |
+| `fresh` (CBU) | `orchestration/checks.py` | today's rates are missing at 11:00 | 1 day: warn, 2+: error |
+| `fresh` (weather) | `orchestration/checks.py` | yesterday's weather is missing | 1 day: warn, 2+: error |
+| `rate_not_stuck` | `orchestration/checks.py` | CBU set no new rate for more than 7 days | warn |
+| `no_missing_days` | dbt generic test | a day (per city for weather) has no row, raw and marts | error |
+| `assert_cbu_full_response` | dbt singular test | a CBU day has fewer than 70 currencies | warn |
+| value ranges | dbt (`dbt_utils`) | rate <= 0, temperature outside -40..55 °C, rain < 0, max < min | error |
+| big USD/EUR/RUB move | dbt (`dbt_utils`) | more than 5 % in one day, last 7 days | warn |
+
+**Alerts.** Two sensors send a Telegram message:
+
+- `telegram_on_run_failure`: a run failed (an API is down, a test with severity *error* failed).
+- `telegram_on_failed_checks`: a run succeeded but some checks failed. Warnings only = silent message.
+
+Every message names the job, the partition, the failed checks and links to the run.
+
+**Set up Telegram** (optional; without it, alerts go to the Dagster log):
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, copy the token.
+2. Send any message to your new bot, then open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `"chat":{"id": ...}`.
+3. Put both in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`), then
+   `docker compose up -d --force-recreate dagster-webserver dagster-daemon`.
 
 ## Load data by hand (without Dagster)
 
@@ -99,14 +127,14 @@ Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
 | `.env.example` | Settings template. Copy to `.env`. |
 | `pyproject.toml` | Python project, managed with uv. |
 | `ingestion/` | Fetch + validate API data. `http.py` (timeouts, retries), `schemas.py` (pydantic), `cbu.py`, `open_meteo.py`. |
-| `orchestration/` | Dagster: `raw_assets.py` (partitioned raw assets), `dbt_assets.py`, `schedules.py` (jobs, schedules, automation sensor), `definitions.py`, `bootstrap.py` (init), `dagster.yaml` (instance settings). |
+| `orchestration/` | Dagster: `raw_assets.py` (partitioned raw assets), `dbt_assets.py`, `schedules.py` (jobs, schedules, automation sensor), `checks.py` (freshness), `alerts.py` (Telegram), `definitions.py`, `bootstrap.py` (init), `dagster.yaml` (instance settings). |
 | `Dockerfile` | One image for the Dagster services. |
 | `ingestion/db.py` | Idempotent writes: delete + insert one partition per transaction. |
 | `ingestion/load.py` | The load command: fetch, then write, one partition at a time. |
 | `ingestion/settings.py` | Database settings from `.env`. |
 | `ingestion/partitions.py` | Which dates may be loaded: Tashkent time zone, date range, weather reload window. |
 | `docs/decisions.md` | The data rules, with evidence from the real APIs. |
-| `warehouse/` | dbt project: `models/staging`, `models/marts`, `seeds/cities.csv` (the 5 cities, also read by Python). |
+| `warehouse/` | dbt project: `models/staging`, `models/marts`, `seeds/cities.csv` (the 5 cities, also read by Python), `tests/` (custom tests, incl. `generic/no_missing_days.sql`). |
 | `tests/` | pytest. `fixtures/` holds real API responses, so tests run without internet. |
 
 Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).

@@ -7,7 +7,10 @@ Then dbt runs by itself (automation sensor), once the raw loads have finished.
 """
 
 import dagster as dg
-from dagster._core.storage.tags import ASSET_PARTITION_RANGE_END_TAG, ASSET_PARTITION_RANGE_START_TAG
+from dagster._core.storage.tags import (
+    ASSET_PARTITION_RANGE_END_TAG,
+    ASSET_PARTITION_RANGE_START_TAG,
+)
 
 from ingestion.partitions import today_in_tashkent, weather_window
 from orchestration.dbt_assets import warehouse_dbt_assets
@@ -50,6 +53,27 @@ def weather_daily_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunReque
             ASSET_PARTITION_RANGE_END_TAG: end.isoformat(),
         },
     )
+
+
+# Raw data is checked on a clock, one hour after the loads. If a load silently never
+# ran, "check after the load" would never run either.
+# Selects every check on the raw assets: the Python freshness checks AND the dbt
+# source tests (unique, not_null, no_missing_days on raw.*). The automatic dbt run
+# only tests models, not sources, so without this job a deleted raw day goes unnoticed.
+data_quality_job = dg.define_asset_job(
+    "data_quality_job",
+    selection=dg.AssetSelection.checks_for_assets(raw_cbu_rates, raw_open_meteo_daily),
+)
+
+
+@dg.schedule(
+    job=data_quality_job,
+    cron_schedule="0 11 * * *",
+    execution_timezone=TIMEZONE,
+    default_status=dg.DefaultScheduleStatus.RUNNING,
+)
+def data_quality_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+    return dg.RunRequest(run_key=f"quality-{today_in_tashkent(context.scheduled_execution_time)}")
 
 
 # Evaluates the dbt assets' automation conditions every 30 seconds and launches a dbt
