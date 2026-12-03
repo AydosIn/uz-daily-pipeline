@@ -25,6 +25,40 @@ def no_retry_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_json.retry, "wait", wait_none())
 
 
+TEST_DB = "warehouse_test"
+
+
+@pytest.fixture(scope="session")
+def db_session():
+    """A separate database for tests, so they never touch real data.
+
+    Needs the Postgres container running. If it is not, database tests are skipped.
+    """
+    from ingestion.db import connect, run_init_sql
+    from ingestion.settings import DbSettings
+
+    try:
+        settings = DbSettings()
+        with connect(settings) as admin:
+            exists = admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DB,)).fetchone()
+            if not exists:
+                admin.execute(f'CREATE DATABASE "{TEST_DB}"')
+        conn = connect(settings, dbname=TEST_DB)
+    except Exception as exc:  # no .env, container down, wrong password...
+        pytest.skip(f"Postgres not available: {exc}")
+
+    run_init_sql(conn)
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def db(db_session):
+    """Empty raw tables before each test."""
+    db_session.execute("TRUNCATE raw.cbu_rates, raw.open_meteo_daily")
+    return db_session
+
+
 @pytest.fixture
 def make_client() -> Callable[[Callable[[httpx.Request], httpx.Response]], httpx.Client]:
     """Build an httpx client whose 'server' is a Python function.
