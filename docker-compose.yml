@@ -69,6 +69,42 @@ services:
       dagster-init:
         condition: service_completed_successfully
 
+  # The dashboard UI: http://localhost:3002
+  metabase:
+    image: metabase/metabase:v0.65.8.1
+    restart: unless-stopped
+    environment:
+      # Metabase's own data (users, questions, dashboards) in Postgres, not in a file
+      # inside the container, so it survives a container rebuild.
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+      MB_REPORT_TIMEZONE: Asia/Tashkent  # "today" in filters = today in Tashkent
+      MB_LOAD_SAMPLE_CONTENT: "false"
+      MB_ANON_TRACKING_ENABLED: "false"
+      MB_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "${METABASE_PORT:-3002}:3000"
+    depends_on:
+      dagster-init:  # creates the metabase database
+        condition: service_completed_successfully
+
+  # Runs once and exits: admin user, read-only role, warehouse connection, dashboard.
+  dashboard-init:
+    <<: *dagster
+    working_dir: /app
+    command: ["python", "-m", "dashboard.setup"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      METABASE_URL: http://metabase:3000
+    depends_on:
+      metabase:
+        condition: service_started
+
 volumes:
   pgdata:
   dagster_logs:
