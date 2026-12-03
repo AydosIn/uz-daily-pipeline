@@ -28,10 +28,22 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [date_day, currency_code]
+      # A big daily move in a major currency is possible but rare: warn, don't stop.
+      # Only the last 7 days, so a real move from months ago does not warn forever.
+      # Not all 74 currencies: LBP and SYP move >5% often (SYP once 9,490%).
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "abs(change_pct_vs_prev_day) <= 5"
+          config:
+            severity: warn
+            where: "currency_code in ('USD', 'EUR', 'RUB') and date_day >= current_date - 7"
     columns:
       - name: date_day
         data_tests:
           - not_null
+          - no_missing_days:
+              arguments:
+                start_date: "2024-01-01"
           - relationships:
               arguments:
                 to: ref('dim_date')
@@ -60,10 +72,17 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [date_day, city_id]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "temp_max_c >= temp_min_c"
     columns:
       - name: date_day
         data_tests:
           - not_null
+          - no_missing_days:
+              arguments:
+                start_date: "2024-01-01"
+                group_by: city_id
           - relationships:
               arguments:
                 to: ref('dim_date')
@@ -75,6 +94,24 @@ models:
               arguments:
                 to: ref('dim_city')
                 field: city_id
+      - name: temp_max_c
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -40
+                max_value: 55
+      - name: temp_min_c
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -40
+                max_value: 55
+      - name: precipitation_mm
+        description: NULL means unknown, not zero.
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
       - name: temp_avg_c
         description: (max + min) / 2, °C.
 

@@ -18,6 +18,8 @@ Evidence comes from real API calls made on 2026-12-02.
 | 11 | Incremental facts use a load-time watermark | `fct_exchange_rate_daily`, `fct_weather_daily` |
 | 12 | dbt runs when raw data changes, not at a fixed time | `orchestration/schedules.py`, `orchestration/dbt_assets.py` |
 | 13 | Concurrency pools keep API calls polite during backfills | `orchestration/raw_assets.py`, `orchestration/dagster.yaml` |
+| 14 | Error stops the line, warn tells a human | dbt tests, `orchestration/checks.py`, `orchestration/alerts.py` |
+| 15 | Freshness and raw tables are checked on a clock | `orchestration/schedules.py` (`data_quality_job`) |
 
 ---
 
@@ -157,7 +159,7 @@ nothing after a manual reload or a backfill. Event-driven dbt handles all three.
 
 **One change to `eager`.** It normally waits until no upstream partition is missing. With one
 partition per day since 2024, a single missing old day would block dbt forever. That rule is
-removed; missing days are caught by tests instead (Part 7).
+removed; missing days are caught by tests instead (rule 15).
 
 **Fixed `dim_date` range.** `dim_date` has no upstream data, so it is never rebuilt
 automatically. It is generated through 2030-12-31 instead of "to today", so new days always
@@ -174,7 +176,34 @@ per city returns any date range.
 4 runs would call CBU in parallel, breaking rule 10. The `dbt` pool stops two builds from
 writing the same tables at once.
 
+## 14. Error stops the line, warn tells a human
+
+**Decision.** A check is *error* when the data is certainly wrong: a missing day, a duplicate,
+a negative rate, a temperature of 80 °C. It fails the run and sends a loud Telegram alert. A
+check is *warn* when the data is unusual but can be real: USD moving 5 % in a day, a CBU
+response with fewer currencies, today's rate one day late, no new rate for 7+ days. It
+sends a silent alert and the pipeline keeps going.
+
+**Why.** If warnings stop the pipeline, people turn the checks off. If errors only warn, bad
+data reaches the dashboard. Thresholds come from the real data (2024-01-01 to 2026-12-03):
+
+- Every CBU response had 74 currencies, so fewer than 70 means a broken response.
+- The longest gap between two CBU rates was 6 days (New Year 2025), so 7+ days means "stuck".
+- USD, EUR and RUB moved more than 2 % on 41 days but more than 5 % only 3 times (all RUB).
+  Other currencies are not checked: LBP moved more than 5 % on 34 days, SYP once by 9,490 %.
+- The big-move check looks at the last 7 days only, so a real move warns for a week, not forever.
+
+## 15. Freshness and raw tables are checked on a clock
+
+**Decision.** `data_quality_job` runs at 11:00 Tashkent, one hour after the loads. It runs every
+check on the raw assets: the Python freshness checks and the dbt source tests.
+
+**Why.** A check that runs "after the load" never runs if the load never happened, so freshness
+needs its own clock. The raw tables also need it: the automatic dbt run only tests models, and
+the incremental facts keep old days, so a deleted raw day passed every test. This was found
+by deleting a day on purpose; the 11:00 job now catches it. dbt source tests become Dagster
+checks only with `enable_source_tests_as_checks=True` (off by default).
+
 ## Open questions for later parts
 
-- **Long CBU gaps.** The longest gap seen is 6 days (New Year). Part 7 should warn if no new
-  rate appears for more than 7 days, which would suggest the API is stuck.
+- None open. (Long CBU gaps are now rule 14.)

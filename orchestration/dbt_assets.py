@@ -9,7 +9,13 @@ from collections.abc import Mapping
 from typing import Any
 
 import dagster as dg
-from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_assets
+from dagster_dbt import (
+    DagsterDbtTranslator,
+    DagsterDbtTranslatorSettings,
+    DbtCliResource,
+    DbtProject,
+    dbt_assets,
+)
 
 from ingestion.settings import ROOT
 
@@ -42,7 +48,11 @@ class WarehouseTranslator(DagsterDbtTranslator):
 @dbt_assets(
     manifest=dbt_project.manifest_path,
     project=dbt_project,
-    dagster_dbt_translator=WarehouseTranslator(),
+    # Source tests (unique / not_null / no_missing_days on raw.*) become checks on the
+    # raw assets. Off by default; without it, nothing tests the raw tables in Dagster.
+    dagster_dbt_translator=WarehouseTranslator(
+        settings=DagsterDbtTranslatorSettings(enable_source_tests_as_checks=True),
+    ),
     # Pool "dbt" has limit 1: two dbt builds never write the same tables at once.
     pool="dbt",
 )
