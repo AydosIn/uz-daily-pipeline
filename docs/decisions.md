@@ -20,6 +20,7 @@ Evidence comes from real API calls made on 2026-12-02.
 | 13 | Concurrency pools keep API calls polite during backfills | `orchestration/raw_assets.py`, `orchestration/dagster.yaml` |
 | 14 | Error stops the line, warn tells a human | dbt tests, `orchestration/checks.py`, `orchestration/alerts.py` |
 | 15 | Freshness and raw tables are checked on a clock | `orchestration/schedules.py` (`data_quality_job`) |
+| 16 | The dashboard reads only `marts`, as a read-only role, defined in code | `dashboard/`, `metabase_reader` role |
 
 ---
 
@@ -203,6 +204,26 @@ needs its own clock. The raw tables also need it: the automatic dbt run only tes
 the incremental facts keep old days, so a deleted raw day passed every test. This was found
 by deleting a day on purpose; the 11:00 job now catches it. dbt source tests become Dagster
 checks only with `enable_source_tests_as_checks=True` (off by default).
+
+## 16. The dashboard reads only `marts`, as a read-only role, defined in code
+
+**Decision.** Metabase connects as `metabase_reader`, which can only `SELECT` from `marts`
+(raw and staging: permission denied; writes: permission denied). Every question is SQL in
+`dashboard/questions/`, and `dashboard/setup.py` creates the cards and the dashboard through
+Metabase's API. Metabase keeps its own data in a separate `metabase` database.
+
+**Why.**
+- `marts` is the contract with consumers. Staging and raw may change shape; a dashboard built
+  on them would break silently. The role makes the rule impossible to break by accident.
+- A BI tool should never be able to change data, even if someone writes a `DELETE` in it.
+- Dashboards built by clicking cannot be reviewed or rebuilt. As code, a chart change goes
+  through a pull request, and a fresh `docker compose up` gives the same dashboard.
+- `ALTER DEFAULT PRIVILEGES` gives the role every new `marts` table too, because dbt drops and
+  recreates tables on each build.
+
+**Chart choice.** RUB (~150 UZS) has its own chart. On USD's axis it is a flat line; on a second
+axis its line crosses USD and EUR, which suggests a relationship that is not there. Rate axes
+do not start at 0, which would squeeze a 10 % move into a thin strip.
 
 ## Open questions for later parts
 

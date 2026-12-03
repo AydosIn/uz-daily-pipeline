@@ -4,12 +4,14 @@ A daily batch pipeline that loads official UZS exchange rates from the Central B
 
 Work in progress, built part by part.
 
+![The Metabase dashboard](docs/dashboard.png)
+
 ## Run it
 
 Needs Docker and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-cp .env.example .env        # then change POSTGRES_PASSWORD
+cp .env.example .env        # then change the passwords
 uv sync                     # creates .venv with Python 3.12
 docker compose up -d        # starts Postgres on localhost:5434
 docker compose exec postgres psql -U pipeline -d warehouse -c '\dn'
@@ -20,8 +22,9 @@ The last command should list the `raw`, `staging` and `marts` schemas.
 ## Run the whole pipeline (Dagster)
 
 ```bash
-docker compose up -d --build     # Postgres + Dagster (init, webserver, daemon)
+docker compose up -d --build     # Postgres, Dagster, Metabase
 open http://localhost:3001       # Dagster UI
+open http://localhost:3002       # dashboard (log in with METABASE_ADMIN_EMAIL / _PASSWORD)
 ```
 
 Every day at 10:00 Tashkent time:
@@ -40,6 +43,29 @@ weather loads any range in one run (5 API calls).
 | `raw/cbu_rates` | daily, 2024-01-01 to today | 10:00 daily; backfills in 31-day runs; pool `cbu_api` (1 at a time) |
 | `raw/open_meteo_daily` | daily, 2024-01-01 to yesterday | 10:00 daily for the last 7 days; any range in one run |
 | dbt models (8) + their tests | none (incremental) | automatically after raw data changes |
+
+## Dashboard (Metabase)
+
+http://localhost:3002, collection *uz-daily-pipeline*. It reads live from `marts`, so it shows
+new data as soon as the daily dbt run finishes. One *Period* filter (default: last 365 days)
+drives every chart.
+
+| Card | SQL |
+| --- | --- |
+| Hours since last load (stalest source; under 24 is healthy) | `dashboard/questions/data_freshness.sql` |
+| USD and EUR in UZS | `dashboard/questions/usd_eur.sql` |
+| RUB in UZS | `dashboard/questions/rub.sql` |
+| Weekly average temperature by city | `dashboard/questions/temperature_by_city.sql` |
+
+**Dashboard as code.** The `dashboard-init` service runs `dashboard/setup.py` on every
+`docker compose up`: it creates the admin user, a read-only database role, the warehouse
+connection, the questions and the dashboard. Change the SQL or `dashboard/spec.py`, then rerun:
+
+```bash
+uv run python -m dashboard.setup     # safe to rerun: updates by name, never duplicates
+```
+
+Changes made by clicking in Metabase are overwritten by the next run.
 
 ## Data quality and alerts
 
@@ -122,13 +148,15 @@ Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
 
 | Path | What it is |
 | --- | --- |
-| `docker-compose.yml` | Postgres 16 and the Dagster services (init, webserver, daemon). |
+| `docker-compose.yml` | Postgres 16, the Dagster services (init, webserver, daemon), Metabase and `dashboard-init`. |
 | `sql/init/` | Schemas and raw tables. Runs on a new database; `ingestion.load setup` reruns it safely. |
 | `.env.example` | Settings template. Copy to `.env`. |
 | `pyproject.toml` | Python project, managed with uv. |
 | `ingestion/` | Fetch + validate API data. `http.py` (timeouts, retries), `schemas.py` (pydantic), `cbu.py`, `open_meteo.py`. |
 | `orchestration/` | Dagster: `raw_assets.py` (partitioned raw assets), `dbt_assets.py`, `schedules.py` (jobs, schedules, automation sensor), `checks.py` (freshness), `alerts.py` (Telegram), `definitions.py`, `bootstrap.py` (init), `dagster.yaml` (instance settings). |
-| `Dockerfile` | One image for the Dagster services. |
+| `Dockerfile` | One image for the Dagster services (and `dashboard-init`). |
+| `dashboard/` | Metabase as code: `spec.py` (cards, layout, filter), `questions/*.sql`, `setup.py` (creates it through the API). |
+| `docs/dashboard.png` | Dashboard screenshot. |
 | `ingestion/db.py` | Idempotent writes: delete + insert one partition per transaction. |
 | `ingestion/load.py` | The load command: fetch, then write, one partition at a time. |
 | `ingestion/settings.py` | Database settings from `.env`. |
