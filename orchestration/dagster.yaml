@@ -1,0 +1,40 @@
+# Dagster instance settings, copied to $DAGSTER_HOME in the Docker image.
+
+# Runs, event logs and schedule state live in Postgres (database "dagster"),
+# so the webserver and the daemon share them and they survive restarts.
+storage:
+  postgres:
+    postgres_db:
+      hostname:
+        env: POSTGRES_HOST
+      username:
+        env: POSTGRES_USER
+      password:
+        env: POSTGRES_PASSWORD
+      db_name: dagster
+      port: 5432
+
+# Runs wait in a queue and the daemon starts them.
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+
+concurrency:
+  runs:
+    # At most 4 runs at the same time.
+    max_concurrent_runs: 4
+  pools:
+    # Every pool (cbu_api, open_meteo_api, dbt) allows one running step at a time.
+    # This keeps us at 1 request/second to CBU even during a backfill with many runs.
+    default_limit: 1
+
+# Step logs (stdout/stderr), on a volume shared by the webserver and the daemon.
+compute_logs:
+  module: dagster.core.storage.local_compute_log_manager
+  class: LocalComputeLogManager
+  config:
+    base_dir: /opt/dagster/logs
+
+# Dagster sends anonymous usage data by default. Turn it off.
+telemetry:
+  enabled: false

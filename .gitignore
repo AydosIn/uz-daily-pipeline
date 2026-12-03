@@ -19,3 +19,4 @@ warehouse/dbt_packages/
 warehouse/logs/
 logs/
 warehouse/.user.yml
+.tmp_dagster_home_*/

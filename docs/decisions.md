@@ -16,6 +16,8 @@ Evidence comes from real API calls made on 2026-12-02.
 | 9 | Missing weather values stay NULL, never 0 | `ingestion/schemas.py`, `stg_open_meteo__daily` |
 | 10 | Max 1 CBU request per second; retry only what waiting can fix | `ingestion/http.py`, backfill (Part 6) |
 | 11 | Incremental facts use a load-time watermark | `fct_exchange_rate_daily`, `fct_weather_daily` |
+| 12 | dbt runs when raw data changes, not at a fixed time | `orchestration/schedules.py`, `orchestration/dbt_assets.py` |
+| 13 | Concurrency pools keep API calls polite during backfills | `orchestration/raw_assets.py`, `orchestration/dagster.yaml` |
 
 ---
 
@@ -143,6 +145,34 @@ reloaded, the next day is reprocessed too (`prev_fetched_at` in the filter).
 
 **Checked.** After reloading 2025-01-04, the incremental build processed 148 rows
 (04 and 05 January). Its result matched a `--full-refresh` rebuild exactly (same row count and hash).
+
+## 12. dbt runs when raw data changes, not at a fixed time
+
+**Decision.** The raw assets run on a 10:00 schedule. dbt has no schedule: every dbt model has
+an automation condition (`eager`), and a sensor launches `dbt build` once raw data has been
+updated and nothing upstream is still running.
+
+**Why.** A fixed "dbt at 10:30" breaks when a load takes longer than expected, and does
+nothing after a manual reload or a backfill. Event-driven dbt handles all three.
+
+**One change to `eager`.** It normally waits until no upstream partition is missing. With one
+partition per day since 2024, a single missing old day would block dbt forever. That rule is
+removed; missing days are caught by tests instead (Part 7).
+
+**Fixed `dim_date` range.** `dim_date` has no upstream data, so it is never rebuilt
+automatically. It is generated through 2030-12-31 instead of "to today", so new days always
+find their date.
+
+## 13. Concurrency pools keep API calls polite
+
+**Decision.** `raw/cbu_rates` is in pool `cbu_api`, the weather asset in `open_meteo_api`, dbt
+in `dbt`. Every pool has limit 1 (`dagster.yaml`). The CBU backfill is split into 31-day runs
+(`BackfillPolicy.multi_run`); the weather backfill is one run (`single_run`), because one call
+per city returns any date range.
+
+**Why.** A backfill creates many runs and Dagster may start 4 at a time. Without the pool,
+4 runs would call CBU in parallel, breaking rule 10. The `dbt` pool stops two builds from
+writing the same tables at once.
 
 ## Open questions for later parts
 

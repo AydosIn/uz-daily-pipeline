@@ -46,8 +46,12 @@ def load_cbu(
     days: list[date],
     run_id: str,
     sleep: Callable[[float], None] = time.sleep,
+    log: Callable[[str], None] = print,
 ) -> list[date]:
-    """Load CBU partitions one by one. Returns the days that failed."""
+    """Load CBU partitions one by one. Returns the days that failed.
+
+    `log` is print on the command line and Dagster's logger inside Dagster.
+    """
     failed = []
     for i, day in enumerate(days):
         if i > 0:
@@ -57,9 +61,9 @@ def load_cbu(
             result = write_cbu_partition(conn, fetch, run_id, datetime.now(UTC))
         except (httpx.HTTPError, ValueError, psycopg.Error) as exc:
             failed.append(day)
-            print(f"cbu {day}: FAILED, nothing written ({type(exc).__name__}: {exc})")
+            log(f"cbu {day}: FAILED, nothing written ({type(exc).__name__}: {exc})")
             continue
-        print(
+        log(
             f"cbu {day}: {len(fetch.rates)} rates valid on {fetch.rates[0].rate_date}"
             f"  | replaced {result.deleted} row, inserted {result.inserted}"
         )
@@ -73,6 +77,7 @@ def load_weather(
     start: date,
     end: date,
     run_id: str,
+    log: Callable[[str], None] = print,
 ) -> list[str]:
     """Load one date range per city (one API call each). Returns the cities that failed."""
     failed = []
@@ -82,9 +87,9 @@ def load_weather(
             result = write_weather_partition(conn, fetch, run_id, datetime.now(UTC))
         except (httpx.HTTPError, ValueError, psycopg.Error) as exc:
             failed.append(city.city_id)
-            print(f"weather {city.city_id}: FAILED, nothing written ({type(exc).__name__}: {exc})")
+            log(f"weather {city.city_id}: FAILED, nothing written ({type(exc).__name__}: {exc})")
             continue
-        print(
+        log(
             f"weather {city.city_id} {start}..{end}: {len(fetch.days)} days"
             f"  | replaced {result.deleted} rows, inserted {result.inserted}"
         )

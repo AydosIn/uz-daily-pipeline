@@ -1,3 +1,22 @@
+# Shared settings for the three Dagster services (a YAML anchor, reused below).
+x-dagster: &dagster
+  build: .
+  image: uz-daily-pipeline-dagster
+  env_file: .env
+  environment:
+    # Inside Docker, Postgres is reached by its service name on its own port,
+    # not localhost:5434 as from the laptop.
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+  volumes:
+    # The repo is mounted, so code changes only need a restart, not a rebuild.
+    - .:/app
+    - dagster_logs:/opt/dagster/logs
+  # Dagster loads a .env file from its working directory and lets it OVERRIDE the
+  # variables above (POSTGRES_HOST would become localhost again). So Dagster runs
+  # from DAGSTER_HOME, which has no .env, and finds the code with `-d /app`.
+  working_dir: /opt/dagster/home
+
 services:
   postgres:
     image: postgres:16
@@ -20,5 +39,36 @@ services:
       timeout: 3s
       retries: 10
 
+  # Runs once and exits: creates the dagster database, raw tables, dbt manifest.
+  dagster-init:
+    <<: *dagster
+    working_dir: /app
+    command: ["python", "-m", "orchestration.bootstrap"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The UI: http://localhost:3001
+  dagster-webserver:
+    <<: *dagster
+    restart: unless-stopped
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-d", "/app", "-m", "orchestration.definitions"]
+    ports:
+      # 3001 on the host, because 3000 is often taken by other dev servers.
+      - "${DAGSTER_PORT:-3001}:3000"
+    depends_on:
+      dagster-init:
+        condition: service_completed_successfully
+
+  # Runs schedules, sensors, the run queue and backfills. Runs execute here.
+  dagster-daemon:
+    <<: *dagster
+    restart: unless-stopped
+    command: ["dagster-daemon", "run", "-d", "/app", "-m", "orchestration.definitions"]
+    depends_on:
+      dagster-init:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  dagster_logs:
