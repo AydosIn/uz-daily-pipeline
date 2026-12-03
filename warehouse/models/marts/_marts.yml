@@ -1,6 +1,6 @@
 models:
   - name: dim_date
-    description: One row per calendar day from 2024-01-01 to today (Tashkent).
+    description: One row per calendar day from 2024-01-01 to 2030-12-31.
     columns:
       - name: date_day
         description: The calendar day. Primary key.

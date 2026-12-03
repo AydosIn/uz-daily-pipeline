@@ -17,7 +17,30 @@ docker compose exec postgres psql -U pipeline -d warehouse -c '\dn'
 
 The last command should list the `raw`, `staging` and `marts` schemas.
 
-## Load data into the raw layer
+## Run the whole pipeline (Dagster)
+
+```bash
+docker compose up -d --build     # Postgres + Dagster (init, webserver, daemon)
+open http://localhost:3001       # Dagster UI
+```
+
+Every day at 10:00 Tashkent time:
+
+1. `cbu_daily_job` loads today's CBU rates.
+2. `weather_daily_job` reloads the last 7 finished days of weather, in one run.
+3. The `dbt_after_raw_loads` sensor sees new raw data and runs `dbt build` (models + tests).
+
+**Backfill:** in the UI open an asset (`raw/cbu_rates` or `raw/open_meteo_daily`), click
+*Materialize* and pick a date range or *All partitions*. CBU is split into runs of 31 days;
+weather loads any range in one run (5 API calls).
+
+| Asset | Partitions | Runs |
+| --- | --- | --- |
+| `raw/cbu_rates` | daily, 2024-01-01 to today | 10:00 daily; backfills in 31-day runs; pool `cbu_api` (1 at a time) |
+| `raw/open_meteo_daily` | daily, 2024-01-01 to yesterday | 10:00 daily for the last 7 days; any range in one run |
+| dbt models (8) + 28 tests | none (incremental) | automatically after raw data changes |
+
+## Load data by hand (without Dagster)
 
 ```bash
 uv run python -m ingestion.load setup                                   # create raw tables (safe to rerun)
@@ -71,11 +94,13 @@ Full reasoning and evidence: [docs/decisions.md](docs/decisions.md).
 
 | Path | What it is |
 | --- | --- |
-| `docker-compose.yml` | Services. For now only Postgres 16. |
+| `docker-compose.yml` | Postgres 16 and the Dagster services (init, webserver, daemon). |
 | `sql/init/` | Schemas and raw tables. Runs on a new database; `ingestion.load setup` reruns it safely. |
 | `.env.example` | Settings template. Copy to `.env`. |
 | `pyproject.toml` | Python project, managed with uv. |
 | `ingestion/` | Fetch + validate API data. `http.py` (timeouts, retries), `schemas.py` (pydantic), `cbu.py`, `open_meteo.py`. |
+| `orchestration/` | Dagster: `raw_assets.py` (partitioned raw assets), `dbt_assets.py`, `schedules.py` (jobs, schedules, automation sensor), `definitions.py`, `bootstrap.py` (init), `dagster.yaml` (instance settings). |
+| `Dockerfile` | One image for the Dagster services. |
 | `ingestion/db.py` | Idempotent writes: delete + insert one partition per transaction. |
 | `ingestion/load.py` | The load command: fetch, then write, one partition at a time. |
 | `ingestion/settings.py` | Database settings from `.env`. |

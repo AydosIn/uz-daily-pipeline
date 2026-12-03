@@ -4,6 +4,10 @@ version = "0.1.0"
 description = "Daily batch pipeline: CBU exchange rates and Open-Meteo weather into a Postgres warehouse."
 requires-python = ">=3.12"
 dependencies = [
+    "dagster>=1.13.31",
+    "dagster-dbt>=0.29.31",
+    "dagster-postgres>=0.29.31",
+    "dagster-webserver>=1.13.31",
     "dbt-core>=1.12.8",
     "dbt-postgres>=1.11.0",
     "httpx>=0.29.0",

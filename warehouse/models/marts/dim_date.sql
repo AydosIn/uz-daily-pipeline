@@ -1,12 +1,14 @@
--- Grain: one row per calendar day, from the first day of history to today in Tashkent.
+-- Grain: one row per calendar day, 2024-01-01 to 2030-12-31.
 -- Built from a generated series, not from the data, so a day with no data still exists here.
+-- It runs ahead into the future on purpose: a fixed range means the table never needs a
+-- daily rebuild, and a new day's facts always find their date here.
 
 with days as (
 
     select day::date as date_day
     from generate_series(
         '2024-01-01'::date,
-        (now() at time zone 'Asia/Tashkent')::date,
+        '2030-12-31'::date,
         interval '1 day'
     ) as day
 
